@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
@@ -82,10 +83,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.phoneagent.mobile.data.AgentTask
+import io.phoneagent.mobile.data.AndroidActionExecutor
+import io.phoneagent.mobile.data.DeviceActionResult
 import io.phoneagent.mobile.data.ChatMessage
 import io.phoneagent.mobile.data.LocalCompanion
 import io.phoneagent.mobile.data.TaskStore
 import io.phoneagent.mobile.data.TaskStatus
+import io.phoneagent.mobile.data.TaskUrlParser
 
 private enum class MainTab {
     CHAT, ACTIVITY, SAFETY
@@ -129,6 +133,9 @@ private val personas = listOf(
 
 @Composable
 fun PhoneAgentApp(taskStore: TaskStore) {
+    val context = LocalContext.current
+    val actionExecutor = remember(context, taskStore) { AndroidActionExecutor(context, taskStore) }
+    var actionFeedback by rememberSaveable { mutableStateOf("") }
     var selectedPersonaId by rememberSaveable { mutableStateOf("nova") }
     val selectedPersona = personas.firstOrNull { it.id == selectedPersonaId } ?: personas.first()
     var messages by remember(selectedPersonaId) {
@@ -212,7 +219,28 @@ fun PhoneAgentApp(taskStore: TaskStore) {
                         onChoosePersona = { selectedPersonaId = it },
                         onQuickPrompt = { composerText = it }
                     )
-                    MainTab.ACTIVITY -> ActivityScreen(tasks = tasks, taskStore = taskStore, onTasksChanged = { tasks = taskStore.loadTasks() })
+                    MainTab.ACTIVITY -> ActivityScreen(
+                        tasks = tasks,
+                        taskStore = taskStore,
+                        actionFeedback = actionFeedback,
+                        onTasksChanged = { tasks = taskStore.loadTasks() },
+                        onOpenUrl = { taskId ->
+                            actionFeedback = when (val result = actionExecutor.openApprovedUrl(taskId)) {
+                                is DeviceActionResult.AwaitingUserVerification ->
+                                    "تم إرسال الرابط إلى المتصفح. ارجع إلى FOXY وأكد ظهور الصفحة."
+                                is DeviceActionResult.Rejected -> result.reason
+                            }
+                            tasks = taskStore.loadTasks()
+                        },
+                        onConfirmUrlOpened = { taskId ->
+                            actionFeedback = if (actionExecutor.confirmUrlOpened(taskId)) {
+                                "تم تسجيل تأكيدك وإكمال المهمة."
+                            } else {
+                                "تعذر تأكيد المهمة؛ تحقق من حالتها."
+                            }
+                            tasks = taskStore.loadTasks()
+                        }
+                    )
                     MainTab.SAFETY -> SafetyScreen()
                 }
             }
@@ -807,7 +835,10 @@ private fun currentPersonaLabel(value: String, fallback: String): String = fallb
 private fun ActivityScreen(
     tasks: List<AgentTask>,
     taskStore: TaskStore,
-    onTasksChanged: () -> Unit
+    actionFeedback: String,
+    onTasksChanged: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onConfirmUrlOpened: (String) -> Unit
 ) {
     var expandedTaskId by rememberSaveable { mutableStateOf("") }
     val draftCount = tasks.count { it.status == TaskStatus.DRAFT }
@@ -822,7 +853,7 @@ private fun ActivityScreen(
         AppHeader()
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("مركز المهام", color = AgentPalette.TextPrimary, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("خطّة، مراجعة، موافقة، ثم تنفيذ عند توفر المحرك.", color = AgentPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+            Text("خطّة وموافقة، ثم تنفيذ القدرة المتاحة والتحقق من نتيجتها.", color = AgentPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
         Surface(shape = RoundedCornerShape(25.dp), color = AgentPalette.Surface, border = BorderStroke(1.dp, AgentPalette.Border)) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -833,15 +864,18 @@ private fun ActivityScreen(
                     Spacer(Modifier.width(11.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("محرك تنفيذ الهاتف", color = AgentPalette.TextPrimary, fontWeight = FontWeight.Bold)
-                        Text("غير موصول — لا توجد إجراءات تعمل بالخلفية", color = AgentPalette.Amber, style = MaterialTheme.typography.bodySmall)
+                        Text("متصل جزئيًا — فتح روابط HTTP(S) بعد الموافقة", color = AgentPalette.Mint, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 HorizontalDivider(color = AgentPalette.Border)
                 Text(
-                    "يمكنك مراجعة الخطة واعتمادها. الاعتماد يسجّل قرارك فقط؛ لا ينفّذ نقرات ولا يشغّل تطبيقات حتى نربط محركًا حقيقيًا.",
+                    "أضفنا أول إجراء فعلي: فتح رابط HTTP أو HTTPS في تطبيق خارجي بعد اعتماد المهمة. لا تُسجّل المهمة مكتملة إلا بعد عودتك وتأكيد ظهور الصفحة. بقية إجراءات الهاتف ومحرك الخلفية لم تُربط بعد.",
                     color = AgentPalette.TextSecondary, style = MaterialTheme.typography.bodyMedium, lineHeight = 21.sp
                 )
             }
+        }
+        if (actionFeedback.isNotBlank()) {
+            Text(actionFeedback, color = AgentPalette.Mint, style = MaterialTheme.typography.bodySmall)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActivityMetric(Modifier.weight(1f), draftCount.toString(), "مسودات") {
@@ -876,7 +910,9 @@ private fun ActivityScreen(
                     onAdvanceReview = {
                         taskStore.advanceReviewStage(task.id)
                         onTasksChanged()
-                    }
+                    },
+                    onOpenUrl = { onOpenUrl(task.id) },
+                    onConfirmUrlOpened = { onConfirmUrlOpened(task.id) }
                 )
             }
         }
@@ -900,7 +936,7 @@ private fun ActivityMetric(
 }
 
 @Composable
-private fun TaskJournalCard(task: AgentTask, expanded: Boolean, onToggleExpanded: () -> Unit, onAdvanceReview: () -> Unit) {
+private fun TaskJournalCard(task: AgentTask, expanded: Boolean, onToggleExpanded: () -> Unit, onAdvanceReview: () -> Unit, onOpenUrl: () -> Unit, onConfirmUrlOpened: () -> Unit) {
     val accent = taskStatusAccent(task.status)
     Surface(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpanded),
@@ -956,17 +992,48 @@ private fun TaskJournalCard(task: AgentTask, expanded: Boolean, onToggleExpanded
                 when (task.status) {
                     TaskStatus.DRAFT -> ReviewStageAction("مراجعة الخطة", "نقل البطاقة إلى مرحلة مراجعة الموافقة", AgentPalette.Sky, onAdvanceReview)
                     TaskStatus.NEEDS_APPROVAL -> ReviewStageAction("اعتماد الخطة", "يعتمد الخطة فقط، ولا يبدأ تنفيذًا على الهاتف", AgentPalette.Amber, onAdvanceReview)
-                    TaskStatus.APPROVED_WAITING_FOR_ENGINE -> Surface(
-                        shape = RoundedCornerShape(15.dp),
-                        color = AgentPalette.MintDeep.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, AgentPalette.Mint.copy(alpha = 0.24f))
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = AgentPalette.Mint, modifier = Modifier.size(18.dp))
-                            Text("اعتمدت الخطة. تنتظر البطاقة محرك تنفيذ حقيقيًا؛ لم يحدث أي إجراء على الجهاز.", color = AgentPalette.TextPrimary, style = MaterialTheme.typography.bodySmall, lineHeight = 19.sp)
+                    TaskStatus.APPROVED_WAITING_FOR_ENGINE -> {
+                        if (TaskUrlParser.extractHttpUrl(task.title) != null) {
+                            ReviewStageAction(
+                                "فتح الرابط الآن",
+                                "يفتح الرابط في المتصفح الخارجي. لن تُعلن المهمة مكتملة تلقائيًا.",
+                                AgentPalette.Mint,
+                                onOpenUrl
+                            )
+                        } else {
+                            Text(
+                                "هذه النسخة تنفّذ حاليًا فتح روابط HTTP وHTTPS فقط. بقية أنواع المهام تنتظر توصيل أدواتها.",
+                                color = AgentPalette.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                     }
-                    else -> Text("حالة تشغيل محجوزة لإصدار لاحق؛ هذا الإصدار لا يملك محركًا لكتابة هذه الحالة.", color = AgentPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    TaskStatus.RUNNING -> Text(
+                        "أُرسل إجراء Android. لا تعتبر المهمة مكتملة بعد.",
+                        color = AgentPalette.Sky,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TaskStatus.VERIFYING -> ReviewStageAction(
+                        "تأكيد ظهور الصفحة",
+                        "ارجع من المتصفح إلى FOXY، ثم أكد أن الصفحة ظهرت فعلًا.",
+                        AgentPalette.Mint,
+                        onConfirmUrlOpened
+                    )
+                    TaskStatus.COMPLETED -> Text(
+                        "اكتملت المهمة بعد تأكيدك ظهور الصفحة.",
+                        color = AgentPalette.Mint,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TaskStatus.FAILED -> Text(
+                        "تعذر تنفيذ الإجراء. راجع سجل المهمة وحاول بعد معالجة السبب.",
+                        color = AgentPalette.Amber,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TaskStatus.STOPPED -> Text(
+                        "أوقفت هذه المهمة.",
+                        color = AgentPalette.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
