@@ -67,36 +67,59 @@ class TaskStore(context: Context) {
     }
 
     /**
-     * Advances only through review states. Approving a plan never starts device
-     * execution; the final review state explicitly waits for a real executor.
+     * Advances the user-facing review flow through the same transition engine
+     * used by future execution controllers. Approval does not start execution.
      */
     @Synchronized
     fun advanceReviewStage(taskId: String): AgentTask? {
-        val tasks = loadTasks()
-        val current = tasks.firstOrNull { it.id == taskId } ?: return null
+        val current = loadTasks().firstOrNull { it.id == taskId } ?: return null
         val next = TaskLifecycle.nextReviewStage(current.status) ?: return null
-        val now = System.currentTimeMillis()
-
         val message = when (next) {
             TaskStatus.NEEDS_APPROVAL -> "أُعدّت خطة أولية؛ يلزم مراجعتها قبل اعتمادها."
             TaskStatus.APPROVED_WAITING_FOR_ENGINE ->
                 "اعتمد المستخدم الخطة. التنفيذ ما زال متوقفًا لأن محرك إجراءات الهاتف غير موصول."
             else -> return null
         }
+        return transitionTask(
+            taskId = taskId,
+            target = next,
+            message = message
+        )
+    }
 
-        val event = TaskEvent(
-            id = UUID.randomUUID().toString(),
-            type = if (next == TaskStatus.NEEDS_APPROVAL) EVENT_REVIEW_REQUESTED else EVENT_PLAN_APPROVED,
-            message = message,
-            createdAtEpochMillis = now
-        )
-        val updated = current.copy(
-            status = next,
-            history = (current.history + event).takeLast(MAX_EVENTS_PER_TASK),
-            updatedAtEpochMillis = now
-        )
-        saveTasks(tasks.map { if (it.id == taskId) updated else it })
-        return updated
+    /**
+     * Applies and persists one validated task transition.
+     *
+     * Event IDs are checked against the complete retained history, making
+     * retries idempotent even after a task has accumulated many events.
+     */
+    @Synchronized
+    fun transitionTask(
+        taskId: String,
+        target: TaskStatus,
+        message: String,
+        verificationEvidence: String? = null,
+        eventId: String = UUID.randomUUID().toString(),
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ): AgentTask? {
+        val tasks = loadTasks()
+        val current = tasks.firstOrNull { it.id == taskId } ?: return null
+        return when (
+            val result = TaskStateMachine.transition(
+                task = current,
+                target = target,
+                nowEpochMillis = nowEpochMillis,
+                eventId = eventId,
+                message = message,
+                verificationEvidence = verificationEvidence
+            )
+        ) {
+            is TaskTransitionResult.Applied -> {
+                saveTasks(tasks.map { if (it.id == taskId) result.task else it })
+                result.task
+            }
+            is TaskTransitionResult.Rejected -> null
+        }
     }
 
     @Synchronized
@@ -261,7 +284,7 @@ class TaskStore(context: Context) {
                     )
                 )
             }
-        }.takeLast(MAX_EVENTS_PER_TASK)
+        }
 
         return AgentTask(
             id = id,
@@ -289,7 +312,7 @@ class TaskStore(context: Context) {
                 )
             }
             val history = JSONArray()
-            task.history.takeLast(MAX_EVENTS_PER_TASK).forEach { event ->
+            task.history.forEach { event ->
                 history.put(
                     JSONObject()
                         .put("id", event.id)
@@ -328,7 +351,6 @@ class TaskStore(context: Context) {
         const val KEY_CHAT_PREFIX = "chat_"
         const val MAX_TASKS = 100
         const val MAX_CHAT_MESSAGES = 100
-        const val MAX_EVENTS_PER_TASK = 30
 
         const val EVENT_CREATED = "CREATED"
         const val EVENT_MIGRATED = "MIGRATED"
