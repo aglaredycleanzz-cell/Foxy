@@ -105,4 +105,43 @@ class TaskStateMachineTest {
         assertEquals("EXECUTION_STARTED", updated.history.last().type)
         assertEquals(2, updated.history.size)
     }
+    @Test
+    fun transitionRetainsCompleteHistoryBeyondThirtyEvents() {
+        val original = task(TaskStatus.APPROVED_WAITING_FOR_ENGINE).copy(
+            history = (0 until 40).map { index ->
+                TaskEvent("event-$index", "NOTE", "حدث $index", 100L + index)
+            }
+        )
+        val result = TaskStateMachine.transition(
+            original,
+            TaskStatus.RUNNING,
+            500L,
+            "event-new",
+            "بدء التنفيذ"
+        )
+        assertTrue(result is TaskTransitionResult.Applied)
+        val updated = (result as TaskTransitionResult.Applied).task
+        assertEquals(41, updated.history.size)
+        assertEquals("event-0", updated.history.first().id)
+        assertEquals("event-new", updated.history.last().id)
+    }
+
+    @Test
+    fun duplicateOldEventIdIsRejectedAfterHistoryGrows() {
+        val original = task(TaskStatus.APPROVED_WAITING_FOR_ENGINE).copy(
+            history = (0 until 40).map { index ->
+                TaskEvent("event-$index", "NOTE", "حدث $index", 100L + index)
+            }
+        )
+        val result = TaskStateMachine.transition(
+            original,
+            TaskStatus.RUNNING,
+            500L,
+            "event-0",
+            "إعادة محاولة قديمة"
+        )
+        assertTrue(result is TaskTransitionResult.Rejected)
+        assertEquals(original, (result as TaskTransitionResult.Rejected).unchangedTask)
+    }
+
 }
