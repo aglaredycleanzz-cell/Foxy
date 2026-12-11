@@ -1,7 +1,7 @@
 package io.phoneagent.mobile.data
 
 /**
- * Pure transition rules for the future task engine.
+ * Pure transition rules for the task engine.
  *
  * This class changes task records only. It does not invoke Android APIs, network
  * tools, or an executor. Callers must persist the returned task atomically.
@@ -40,6 +40,8 @@ object TaskStateMachine {
     /**
      * A successful transition appends an audit event and updates the timestamp.
      * Completion is only accepted from VERIFYING and requires verification evidence.
+     * The full event history is retained so old event IDs remain available for
+     * duplicate detection after the task has accumulated more than 30 events.
      */
     fun transition(
         task: AgentTask,
@@ -110,13 +112,11 @@ object TaskStateMachine {
         )
         val updated = task.copy(
             status = target,
-            history = (task.history + event).takeLast(MAX_EVENTS_PER_TASK_FOR_ENGINE),
+            history = task.history + event,
             updatedAtEpochMillis = nowEpochMillis
         )
         return TaskTransitionResult.Applied(updated, event)
     }
-
-    private const val MAX_EVENTS_PER_TASK_FOR_ENGINE = 30
 }
 
 sealed class TaskTransitionResult {
