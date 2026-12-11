@@ -1,7 +1,7 @@
 # Cloud Agent Engine Foundation
 
-**Status:** Implementation contract for the next PhoneAgent milestone.
-**Scope:** Architecture and acceptance criteria only; this document does not claim the engine is implemented.
+**Status:** Incremental implementation in progress.
+**Scope:** This document separates implemented Android behavior from the cloud engine components still to be built.
 
 ## Objective
 
@@ -50,10 +50,13 @@ Scheduled checks must be opt-in, scoped to explicitly connected sources, rate-li
 ## Implementation sequence
 
 ### Phase A — stable task contract
-- Add explicit task, step, approval, and event schemas.
-- Define legal state transitions in a pure state machine.
-- Add tests for forbidden transitions, cancellation, duplicate events, and completion verification.
-- Preserve legacy local drafts through migration.
+- [x] Define legal state transitions in a pure state machine.
+- [x] Route persisted task transitions through the state machine.
+- [x] Preserve full local task event history and reject duplicate event IDs across the retained history.
+- [x] Require evidence before marking a task completed.
+- [x] Preserve legacy local drafts through migration.
+- [x] Add tests for invalid transitions, duplicate IDs, evidence-based completion, and event-history retention.
+- [ ] Move the audit journal from SharedPreferences to a transactional durable store before production use.
 
 ### Phase B — cloud persistence and API
 - Select a backend only after confirming deployment and secret-management availability.
@@ -69,9 +72,11 @@ Scheduled checks must be opt-in, scoped to explicitly connected sources, rate-li
 - Add one low-risk integration at a time with success, denial, timeout, cancellation, and verification tests.
 
 ### Phase E — Android integration
-- Connect the app to the task API; display live status and event history.
-- Add the first native-intent action only after API and policy tests pass.
-- Test on a physical Android device before claiming the action works.
+- [x] Add the first narrowly scoped native-intent action: open a validated HTTP(S) URL from an approved task.
+- [x] Keep execution separate from approval; require a distinct user action to dispatch the URL.
+- [x] Do not mark the task complete when Android accepts the Intent; wait for the user to confirm the page appeared.
+- [ ] Connect the app to the task API and display server-backed task status and events.
+- [ ] Test the URL action on a physical Android device before claiming device-level verification.
 
 ## Release gates
 
@@ -84,4 +89,4 @@ Scheduled checks must be opt-in, scoped to explicitly connected sources, rate-li
 
 ## Current known gap
 
-The current app has a local SharedPreferences task store and deterministic plan templates. It has no cloud API, durable worker, live LLM, or device-action executor. This milestone must close those gaps incrementally and must not describe the current app as an autonomous cloud agent.
+The current app still uses a local SharedPreferences task store and deterministic plan templates. It now has one real, approval-gated Android action for opening HTTP(S) links, but it has no cloud API, durable worker, live LLM, cross-device sync, or general device-action executor. SharedPreferences history is not a production-grade immutable audit journal. Do not describe the current app as an autonomous cloud agent.
