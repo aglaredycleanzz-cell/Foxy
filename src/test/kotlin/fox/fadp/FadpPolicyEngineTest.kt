@@ -62,6 +62,32 @@ class FadpPolicyEngineTest {
     }
 
     @Test
+    fun resourcePrefixDoesNotMatchSiblingPath() {
+        val result = engine.evaluate(
+            request(resource = "mail/inbox-evil/123"),
+            listOf(grant(prefixes = setOf("mail/inbox")))
+        )
+        assertEquals(
+            AuthorizationDecision.Denied(DenialCode.NO_MATCHING_GRANT),
+            result
+        )
+    }
+
+    @Test
+    fun resourcePrefixMatchesExactResourceAndDescendants() {
+        val exact = engine.evaluate(
+            request(resource = "mail/inbox"),
+            listOf(grant(prefixes = setOf("mail/inbox/")))
+        )
+        val descendant = engine.evaluate(
+            request(resource = "mail/inbox/123"),
+            listOf(grant(prefixes = setOf("mail/inbox")))
+        )
+        assertEquals(AuthorizationDecision.Permitted("root"), exact)
+        assertEquals(AuthorizationDecision.Permitted("root"), descendant)
+    }
+
+    @Test
     fun perActionGrantRequiresApproval() {
         val result = engine.evaluate(
             request(),
