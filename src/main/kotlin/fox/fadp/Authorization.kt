@@ -47,9 +47,7 @@ data class CapabilityScope(
     fun covers(request: ActionRequest): Boolean =
         connector == request.connector &&
             request.action in actions &&
-            resourcePrefixes.any { prefix ->
-                prefix == "*" || request.resource.startsWith(prefix)
-            }
+            resourcePrefixes.any { prefix -> resourcePrefixMatches(prefix, request.resource) }
 
     fun contains(other: CapabilityScope): Boolean {
         if (connector != other.connector) return false
@@ -57,10 +55,25 @@ data class CapabilityScope(
 
         return other.resourcePrefixes.all { childPrefix ->
             resourcePrefixes.any { parentPrefix ->
-                parentPrefix == "*" ||
-                    (childPrefix != "*" && childPrefix.startsWith(parentPrefix))
+                resourcePrefixContains(parentPrefix, childPrefix)
             }
         }
+    }
+
+    private fun resourcePrefixMatches(prefix: String, resource: String): Boolean {
+        if (prefix == "*") return true
+        val normalizedPrefix = prefix.trimEnd('/')
+        return resource == normalizedPrefix ||
+            resource.startsWith("$normalizedPrefix/")
+    }
+
+    private fun resourcePrefixContains(parent: String, child: String): Boolean {
+        if (parent == "*") return true
+        if (child == "*") return false
+        val normalizedParent = parent.trimEnd('/')
+        val normalizedChild = child.trimEnd('/')
+        return normalizedChild == normalizedParent ||
+            normalizedChild.startsWith("$normalizedParent/")
     }
 }
 
