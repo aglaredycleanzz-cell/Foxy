@@ -45,6 +45,17 @@ class FadpPolicyEngine {
             )
         }
 
+        val preauthorized = validCandidates.filter { grant ->
+            request.risk.ordinal <= grant.maxRisk.ordinal &&
+                grant.approvalMode == ApprovalMode.PREAUTHORIZED_WITHIN_SCOPE
+        }
+
+        if (preauthorized.isNotEmpty()) {
+            return AuthorizationDecision.Permitted(
+                selectNarrowest(preauthorized).id
+            )
+        }
+
         val selected = selectNarrowest(validCandidates)
         if (request.risk.ordinal > selected.maxRisk.ordinal) {
             return AuthorizationDecision.NeedsApproval(
@@ -53,14 +64,10 @@ class FadpPolicyEngine {
             )
         }
 
-        if (selected.approvalMode == ApprovalMode.ASK_EACH_ACTION) {
-            return AuthorizationDecision.NeedsApproval(
-                grantId = selected.id,
-                reason = ApprovalReason.ACTION_REQUIRES_CONFIRMATION
-            )
-        }
-
-        return AuthorizationDecision.Permitted(selected.id)
+        return AuthorizationDecision.NeedsApproval(
+            grantId = selected.id,
+            reason = ApprovalReason.ACTION_REQUIRES_CONFIRMATION
+        )
     }
 
     private fun validateChain(
