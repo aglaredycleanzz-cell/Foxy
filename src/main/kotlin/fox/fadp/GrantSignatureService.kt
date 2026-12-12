@@ -89,7 +89,7 @@ class GrantSignatureService {
     private fun DataOutputStream.writeStringSet(values: Set<String>) {
         val sorted = values.sorted()
         writeInt(sorted.size)
-        sorted.forEach(::writeString)
+        sorted.forEach { writeString(it) }
     }
 
     private fun DataOutputStream.writeInstant(value: java.time.Instant) {
