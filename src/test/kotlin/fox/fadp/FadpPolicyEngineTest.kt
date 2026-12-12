@@ -92,6 +92,27 @@ class FadpPolicyEngineTest {
     }
 
     @Test
+    fun moreSpecificLowRiskGrantDoesNotOverrideBroaderPreauthorization() {
+        val broad = grant(
+            id = "broad",
+            prefixes = setOf("mail/"),
+            maxRisk = RiskLevel.HIGH
+        )
+        val narrow = grant(
+            id = "narrow",
+            prefixes = setOf("mail/inbox/"),
+            maxRisk = RiskLevel.LOW
+        )
+
+        val result = engine.evaluate(
+            request(risk = RiskLevel.HIGH),
+            listOf(narrow, broad)
+        )
+
+        assertEquals(AuthorizationDecision.Permitted("broad"), result)
+    }
+
+    @Test
     fun expiredGrantIsDenied() {
         val result = engine.evaluate(
             request(),
